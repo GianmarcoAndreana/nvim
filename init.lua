@@ -708,7 +708,7 @@ do
     -- But for many setups, the LSP (`rust_analyzer`) will work just fine
     -- rust_analyzer = {},
     ruff = {},
-    basedpyright = {},
+    pyrefly = {},
     texlab = {},
     stylua = {}, -- Used to format Lua code
 
@@ -767,7 +767,10 @@ do
   --    :Mason
   --
   -- You can press `g?` for help in this menu.
-  local ensure_installed = vim.tbl_keys(servers or {})
+  -- pyrefly and ruff come from `uv tool install` (Mason needs a real Python, and the
+  -- Microsoft Store python.exe alias does not work), so Mason must not install them
+  local uv_managed = { pyrefly = true, ruff = true }
+  local ensure_installed = vim.tbl_filter(function(name) return not uv_managed[name] end, vim.tbl_keys(servers or {}))
   vim.list_extend(ensure_installed, {
     -- You can add other tools here that you want Mason to install
   })
@@ -1067,45 +1070,46 @@ end
 
 -- ============================================================
 -- SECTION 9.7: PYTHON VENVS (uv)
--- venv-selector.nvim + basedpyright interpreter sync
+-- venv-selector.nvim + pyrefly interpreter sync
 -- ============================================================
 do
   vim.pack.add { gh 'linux-cultist/venv-selector.nvim' }
 
-  -- Path of the interpreter of the active venv
-  local function python_path()
+  -- pyrefly finds third-party packages by querying the `python` found on PATH
+  -- (it does not use `python.pythonPath` like pyright does). So when a venv is
+  -- activated we put its Scripts folder first on PATH and restart pyrefly.
+  local active_dir = nil
+
+  local function restart_pyrefly()
+    vim.lsp.enable('pyrefly', false)
+    for _, client in ipairs(vim.lsp.get_clients { name = 'pyrefly' }) do
+      client:stop()
+    end
+    -- Give the old server time to exit, then start it with the new environment
+    vim.defer_fn(function() vim.lsp.enable 'pyrefly' end, 500)
+  end
+
+  local function on_venv_activate()
     local ok, vs = pcall(require, 'venv-selector')
     local python = ok and vs.python() or nil
     -- Fallback: venv-selector exports VIRTUAL_ENV when it activates a venv
     if not python and vim.env.VIRTUAL_ENV then python = vim.env.VIRTUAL_ENV .. '\\Scripts\\python.exe' end
-    return python
-  end
-
-  -- Tell basedpyright which interpreter to use
-  local function apply_python(client)
-    local python = python_path()
     if not python then return end
-    local settings = { python = { pythonPath = python } }
-    vim.lsp.config('basedpyright', { settings = settings }) -- clients started later
-    client.settings = vim.tbl_deep_extend('force', client.settings or {}, settings)
-    client:notify('workspace/didChangeConfiguration', { settings = client.settings })
-  end
 
-  -- 1. A venv was activated (picked manually or restored from the cache)
-  local function on_venv_activate()
-    for _, client in ipairs(vim.lsp.get_clients { name = 'basedpyright' }) do
-      apply_python(client)
+    local dir = vim.fs.normalize(vim.fs.dirname(python))
+    if dir == active_dir then return end -- already applied, nothing to restart
+
+    -- Remove the previously activated venv from PATH, then put the new one first
+    local parts = {}
+    for _, p in ipairs(vim.split(vim.env.PATH or '', ';', { plain = true })) do
+      if p ~= '' and vim.fs.normalize(p) ~= active_dir then table.insert(parts, p) end
     end
-  end
+    table.insert(parts, 1, (dir:gsub('/', '\\')))
+    vim.env.PATH = table.concat(parts, ';')
 
-  -- 2. basedpyright attached (covers reopening files and server restarts)
-  vim.api.nvim_create_autocmd('LspAttach', {
-    group = vim.api.nvim_create_augroup('basedpyright-venv', { clear = true }),
-    callback = function(ev)
-      local client = vim.lsp.get_client_by_id(ev.data.client_id)
-      if client and client.name == 'basedpyright' then apply_python(client) end
-    end,
-  })
+    active_dir = dir
+    restart_pyrefly()
+  end
 
   require('venv-selector').setup {
     options = {
