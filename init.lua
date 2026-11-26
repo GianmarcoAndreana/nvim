@@ -1075,9 +1075,8 @@ end
 do
   vim.pack.add { gh 'linux-cultist/venv-selector.nvim' }
 
-  -- pyrefly finds third-party packages by querying the `python` found on PATH
-  -- (it does not use `python.pythonPath` like pyright does). So when a venv is
-  -- activated we put its Scripts folder first on PATH and restart pyrefly.
+  -- pyrefly finds third-party packages through the Python of the environment it is
+  -- started in. So when a venv is activated we update PATH/VIRTUAL_ENV and restart it.
   local active_dir = nil
 
   local function restart_pyrefly()
@@ -1090,25 +1089,32 @@ do
   end
 
   local function on_venv_activate()
-    local ok, vs = pcall(require, 'venv-selector')
-    local python = ok and vs.python() or nil
-    -- Fallback: venv-selector exports VIRTUAL_ENV when it activates a venv
-    if not python and vim.env.VIRTUAL_ENV then python = vim.env.VIRTUAL_ENV .. '\\Scripts\\python.exe' end
-    if not python then return end
+    -- Wait a moment so venv-selector has finished updating its own state
+    vim.defer_fn(function()
+      local ok, vs = pcall(require, 'venv-selector')
+      local python = ok and vs.python() or nil
+      if not python and vim.env.VIRTUAL_ENV then python = vim.env.VIRTUAL_ENV .. '\\Scripts\\python.exe' end
+      if not python then
+        vim.notify('venv callback: no python path yet', vim.log.levels.WARN)
+        return
+      end
 
-    local dir = vim.fs.normalize(vim.fs.dirname(python))
-    if dir == active_dir then return end -- already applied, nothing to restart
+      local dir = vim.fs.normalize(vim.fs.dirname(python)) -- the venv's Scripts folder
+      if dir == active_dir then return end -- already applied
 
-    -- Remove the previously activated venv from PATH, then put the new one first
-    local parts = {}
-    for _, p in ipairs(vim.split(vim.env.PATH or '', ';', { plain = true })) do
-      if p ~= '' and vim.fs.normalize(p) ~= active_dir then table.insert(parts, p) end
-    end
-    table.insert(parts, 1, (dir:gsub('/', '\\')))
-    vim.env.PATH = table.concat(parts, ';')
+      -- Remove the previous venv from PATH, then put the new one first
+      local parts = {}
+      for _, p in ipairs(vim.split(vim.env.PATH or '', ';', { plain = true })) do
+        if p ~= '' and vim.fs.normalize(p) ~= active_dir then table.insert(parts, p) end
+      end
+      table.insert(parts, 1, (dir:gsub('/', '\\')))
+      vim.env.PATH = table.concat(parts, ';')
+      vim.env.VIRTUAL_ENV = (vim.fs.dirname(dir):gsub('/', '\\'))
 
-    active_dir = dir
-    restart_pyrefly()
+      active_dir = dir
+      restart_pyrefly()
+      vim.notify('pyrefly restarted for ' .. dir)
+    end, 100)
   end
 
   require('venv-selector').setup {
@@ -1128,6 +1134,7 @@ do
   }
 
   vim.keymap.set('n', '<leader>vs', '<cmd>VenvSelect<CR>', { desc = '[V]env [S]elect' })
+  vim.keymap.set('n', '<leader>vr', restart_pyrefly, { desc = '[V]env [R]estart pyrefly' })
 
   require('which-key').add {
     { '<leader>v', group = '[V]env', mode = 'n' },
