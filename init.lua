@@ -1142,6 +1142,34 @@ do
 end
 
 -- ============================================================
+-- SECTION 9.8: FILE EXPLORER
+-- oil.nvim (edit the filesystem like a buffer)
+-- ============================================================
+do
+  vim.pack.add { gh 'stevearc/oil.nvim' }
+
+  require('oil').setup {
+    -- Replace netrw, so `nvim some_folder` and `:edit some_folder` open oil
+    default_file_explorer = true,
+    -- Icons need a Nerd Font; without one show only the file names
+    columns = vim.g.have_nerd_font and { 'icon' } or {},
+    view_options = { show_hidden = true },
+    keymaps = {
+      -- Keep <C-h> and <C-l> for window navigation (oil maps them by default)
+      ['<C-h>'] = false,
+      ['<C-l>'] = false,
+      -- Open in a horizontal split instead (default <C-h>)
+      ['<C-x>'] = { 'actions.select', opts = { horizontal = true }, desc = 'Open in horizontal split' },
+    },
+  }
+
+  -- Open the parent directory of the current file (press `-` again to go up)
+  vim.keymap.set('n', '-', '<cmd>Oil<CR>', { desc = 'Open parent directory (oil)' })
+  -- Same, in a floating window
+  vim.keymap.set('n', '<leader>-', function() require('oil').toggle_float() end, { desc = 'Oil in floating window' })
+end
+
+-- ============================================================
 -- SECTION 10: OPTIONAL EXAMPLES / NEXT STEPS
 -- kickstart.plugins.* examples
 -- ============================================================
